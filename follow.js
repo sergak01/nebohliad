@@ -11,6 +11,11 @@
 // to the view it had before. settings.follow: 'off' | 'stream' (only while
 // someone watches the LAN stream) | 'always'.
 //
+// Targets near several locations at once: the primary location wins while any
+// target is within its radius, however near another location's target is;
+// otherwise the nearest target's location. The map moves from one location to
+// the other as that changes, without going back to the earlier view in between.
+//
 // If the user moves either map while it follows (the page marks moves that
 // come from input, see preload.js), or goes somewhere with search, home or a
 // location, they have taken over: the map is left where they put it, and is
@@ -54,15 +59,24 @@ function setupFollow(overlay) {
   let savedView = null; // The view before following started.
   let tookOver = false;
   let last = null; // { location, t, distance } of the last view we set.
+  let at = null; // The id of the location followed now (for the log).
 
   const mode = () => (MODES.includes(settings.follow) ? settings.follow : 'off');
   const active = () => mode() === 'always' || (mode() === 'stream' && overlay.streamWatched());
 
   const move = (command) => overlay.mapCommand(command);
 
-  // hits: alerts.js nearby list, nearest first: [{ target, location, km, key }].
+  // The hit to follow: the nearest one at the primary location when there is
+  // one, else the nearest of all (the list comes nearest first).
+  function choose(hits) {
+    if (!hits?.length) return null;
+    const primary = settings.primaryLocationId;
+    return (primary && hits.find((hit) => hit.location.id === primary)) || hits[0];
+  }
+
+  // hits: alerts.js nearby list, nearest first: [{ target, location, km, radius, key }].
   function update(hits) {
-    const nearest = active() ? hits?.[0] : null;
+    const nearest = active() ? choose(hits) : null;
     if (!nearest) {
       stop();
       return;
@@ -73,8 +87,13 @@ function setupFollow(overlay) {
       tookOver = false;
       savedView = overlay.currentView();
       last = null;
+      at = nearest.location.id;
     }
     if (tookOver) return;
+    if (at !== nearest.location.id) {
+      at = nearest.location.id;
+      log.info('follow', 'moved to another location', { location: nearest.location.name });
+    }
     const radius = nearest.radius || settings.alerts.radiusKm;
     const point = nearest.location.center;
     const distance = distanceKm(nearest.target.center, point);

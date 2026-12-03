@@ -35,7 +35,8 @@
 - Режим «лише мапа» без інтерфейсу сайтів; пошук адрес і координат.
 - Локації: основна відкриває всю свою область; сповіщення Windows, коли ціль
   у заданому радіусі від будь-якої локації; за бажання мапа стежить за такою
-  ціллю (завжди або лише під час трансляції) і повертається, коли ціль піде.
+  ціллю (завжди або лише під час трансляції) і повертається, коли ціль піде;
+  якщо цілі є біля кількох локацій, перевагу має основна.
 - Демонстрація стеження: умовна ціль «ДЕМО» пролітає повз основну локацію,
   а мапа поводиться, як зі справжньою; видно й на трансляції, сповіщення там
   позначені «ДЕМО» й без звуку. Кнопки «?» в налаштуваннях пояснюють режими.
@@ -211,7 +212,8 @@ of the other, with synchronized zoom and position.
 - Locations: the primary one opens its whole region; Windows notifications
   when a target is within a set radius of any location; optionally the map
   follows such a target (always, or only while streaming) and goes back when
-  it leaves.
+  it leaves; with targets near several locations, the primary one comes
+  first.
 - A follow demonstration: a made-up target marked "DEMO" flies past the
   primary location and the map behaves as with a real one; also shown on
   the stream, where its notifications are marked "DEMO" and silent. "?"

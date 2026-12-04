@@ -678,6 +678,92 @@ $('quiet-to').addEventListener('change', (event) => set('quiet', { to: event.tar
 for (const button of $('fps').children) button.addEventListener('click', () => set('fpsLimit', Number(button.dataset.fps)));
 $('show-notice').addEventListener('click', () => overlay.send('ui:notice-open'));
 $('open-logs').addEventListener('click', () => action('open-logs'));
+
+// System → cache of the maps: its size, and clearing it (main then loads the
+// maps again). Cookies and sign-ins are not part of it.
+const megabytes = (bytes) => (bytes < 1e6 && bytes > 0 ? '< 1' : String(Math.round(bytes / 1e6)));
+let cacheNote = null; // () → the last clearing's outcome, shown until the page is left.
+
+async function renderCache() {
+  if (cacheNote) {
+    $('cache-status').textContent = cacheNote();
+    return;
+  }
+  try {
+    $('cache-status').textContent = t('settings.cache.size').replace('{mb}', megabytes(await overlay.invoke('ui:cache-size')));
+  } catch {
+    $('cache-status').textContent = '';
+  }
+}
+
+$('cache-clear').addEventListener('click', async () => {
+  $('cache-clear').disabled = true;
+  $('cache-status').textContent = t('settings.cache.clearing');
+  try {
+    const result = await overlay.invoke('ui:cache-clear');
+    if (result) cacheNote = () => t('settings.cache.cleared').replace('{mb}', megabytes(Math.max(0, result.before - result.after)));
+  } catch {
+    cacheNote = () => t('settings.cache.failed');
+  }
+  $('cache-clear').disabled = false;
+  renderCache();
+});
+
+for (const button of $('nav').querySelectorAll('button')) {
+  button.addEventListener('click', () => {
+    cacheNote = null;
+    if (button.dataset.page === 'system') renderCache();
+  });
+}
+overlay.on('ui:settings-page', (page) => page === 'system' && renderCache());
+// System → sign out of a map site (its cookies in the app are removed, main
+// then loads its page again). Two clicks: the second one, within 6 s, does it.
+let signOutArmed = null; // Timer while the button asks "really?".
+let signOutNote = null; // () → the outcome, shown until the page is left.
+
+function renderSignOut() {
+  $('sign-out').textContent = t(signOutArmed ? 'settings.signOut.confirm' : 'settings.signOut.button');
+  $('sign-out').classList.toggle('danger', Boolean(signOutArmed));
+  $('sign-out-status').textContent = signOutNote ? signOutNote() : '';
+}
+
+function disarmSignOut() {
+  clearTimeout(signOutArmed);
+  signOutArmed = null;
+  renderSignOut();
+}
+
+$('sign-out').addEventListener('click', async () => {
+  if (!signOutArmed) {
+    signOutNote = null;
+    signOutArmed = setTimeout(disarmSignOut, 6000);
+    renderSignOut();
+    return;
+  }
+  disarmSignOut();
+  $('sign-out').disabled = true;
+  try {
+    const result = await overlay.invoke('ui:site-sign-out', $('sign-out').dataset.site);
+    if (result) signOutNote = () => t('settings.signOut.done').replace('{n}', result.removed);
+  } catch {
+    signOutNote = () => t('settings.signOut.failed');
+  }
+  $('sign-out').disabled = false;
+  renderSignOut();
+});
+$('sign-out').addEventListener('blur', () => signOutArmed && disarmSignOut());
+
+for (const button of $('nav').querySelectorAll('button')) {
+  button.addEventListener('click', () => {
+    signOutNote = null;
+    disarmSignOut();
+  });
+}
+onLangChange(renderSignOut);
+
+const systemShown = () => !document.querySelector('section[data-page="system"]').hidden;
+onLangChange(() => systemShown() && renderCache());
+if (systemShown()) renderCache();
 $('update-check').addEventListener('click', () => action('update-check'));
 $('update-skip').addEventListener('click', () => action('update-skip'));
 $('update-rebuild-copy').addEventListener('click', () => action('copy', REBUILD_COMMAND));

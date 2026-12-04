@@ -16,6 +16,8 @@ button, a.button {
 button:hover, a.button:hover { background: var(--hover); }
 button:focus-visible, a.button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button.bordered, a.button.bordered { border: 1px solid var(--line); }
+/* A button that asks "really?" before something that cannot be undone. */
+button.bordered.danger { border-color: var(--error); color: var(--error); }
 button:disabled { opacity: 0.4; cursor: default; }
 button.icon { width: 28px; padding: 0; }
 

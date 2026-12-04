@@ -71,7 +71,8 @@
   панелі, що сайт чекає, і відкриває сторінки входу (Дії, Google, Apple) в
   окремих вікнах застосунку. Він нічого в них не вводить і не читає, а умови
   сайтів не приймає за користувача. Файли cookie входу лишаються в застосунку
-  на комп'ютері користувача.
+  на комп'ютері користувача; видалити їх можна в «Налаштування → Система»
+  («Вихід із ukrainealarm»), сам Небогляд цього не робить.
 - Час від часу map.ukrainealarm.com питає «Ви ще на мапі?» і не показує цілей,
   доки користувач не поставить галочку. Це перевірка, що за мапою є людина,
   тож її проходить лише користувач: Небогляд не ставить галочку і не робить
@@ -248,7 +249,9 @@ of the other, with synchronized zoom and position.
   says in the toolbar that the site is waiting and opens the sign-in pages
   (Diia, Google, Apple) in windows of its own. It types and reads nothing in
   them and never accepts a site's terms for the user. The sign-in cookies
-  stay in the app on the user's computer.
+  stay in the app on the user's computer; the user can remove them in
+  Settings → System ("Sign out of ukrainealarm"), Nebohliad never does it
+  by itself.
 - From time to time map.ukrainealarm.com asks "Are you still at the map?" and
   shows no targets until the user ticks its box. It is a check that a person
   is at the map, so only the user passes it: Nebohliad never ticks the box and

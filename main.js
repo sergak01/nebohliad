@@ -25,6 +25,7 @@ const { setupSiteHealth } = require('./site-health');
 const { setupConnectivity } = require('./connectivity');
 const { setupPresenceNotice } = require('./presence-notice');
 const { openProviderWindow, watchReturn, providerOf } = require('./sign-in-window');
+const { setupSiteSignIn, removeCookies } = require('./site-sign-in');
 const { setupTray } = require('./tray');
 const { setupNotice } = require('./notice-window');
 const { setupStream, QUALITY, AREAS, LAYERS, FPS_CHOICES } = require('./stream-server');
@@ -308,9 +309,23 @@ function scheduleViewSave() {
 // its data comes back (no reload needed).
 const siteNotices = {};
 // A sign-in the site wants before it shows targets (preload.js `signIn`,
-// ukrainealarm: Diia): site id -> the site's status line ('sign-in' when it
-// has none). Gone once signed in.
-const siteSignIn = {};
+// ukrainealarm: Diia), or targets it refuses to a session it counts as
+// signed in (site-sign-in.js). Gone once signed in.
+const siteSignIn = setupSiteSignIn({
+  log,
+  changed: () => pushState(),
+  // Signed in: a sign-in window still open has nothing more to show. Seen
+  // 2026-11-26 after Google + Diia.Antibot: the map page reloaded itself
+  // signed in, and Diia's window stayed on its last page (the site loses
+  // its handle on that window when it reloads).
+  signedIn: (site) => {
+    const open = signInWindows[site];
+    if (open && !open.isDestroyed()) {
+      replacedSignIn.add(open);
+      open.close();
+    }
+  },
+});
 // The site's terms waiting for the user (preload.js `terms`, ukrainealarm's
 // onboarding): site ids. Never accepted for the user.
 const siteTerms = new Set();
@@ -356,6 +371,7 @@ const NOTICE_TEXT = {
     challenge: 'просить пройти перевірку Cloudflare',
     offline: (at) => `Немає інтернету з ${at}`,
     signIn: 'цілі лише після входу через Дію',
+    refused: 'відмовляє в цілях, хоча вхід виконано',
     terms: 'чекає, поки ви приймете його умови',
     presence: 'цілей не показує, доки ви не підтвердите, що ви на мапі',
   },
@@ -364,6 +380,7 @@ const NOTICE_TEXT = {
     challenge: 'asks for a Cloudflare check',
     offline: (at) => `No internet since ${at}`,
     signIn: 'targets only after signing in with Diia',
+    refused: 'refuses targets although you are signed in',
     terms: 'waits for you to accept its terms',
     presence: 'shows no targets until you confirm you are at the map',
   },
@@ -399,12 +416,14 @@ function noticesFor(shown) {
     if (!shown(site)) continue;
     if (siteNotices[site]) list.push({ site, kind: 'site', text: siteNotices[site] });
     if (siteTerms.has(site)) list.push({ site, kind: 'terms' });
-    if (siteSignIn[site]) list.push({ site, kind: 'sign-in', text: siteSignIn[site] === 'sign-in' ? null : siteSignIn[site] });
+    // Refused: the site's status line ("sign in again…") would only mislead.
+    if (siteSignIn.refused(site)) list.push({ site, kind: 'refused' });
+    else if (siteSignIn.wanted(site)) list.push({ site, kind: 'sign-in', text: siteSignIn.text(site) });
     if (sitePresence.has(site)) list.push({ site, kind: 'presence' });
     if (issues[site]?.challenge) list.push({ site, kind: 'challenge' });
     // Without the sign-in or the presence check the site sends no targets:
     // no "no new data" then.
-    if (issues[site]?.staleMinutes && net?.online !== false && !siteSignIn[site] && !sitePresence.has(site)) list.push({ site, kind: 'stale', minutes: issues[site].staleMinutes });
+    if (issues[site]?.staleMinutes && net?.online !== false && !siteSignIn.wanted(site) && !sitePresence.has(site)) list.push({ site, kind: 'stale', minutes: issues[site].staleMinutes });
   }
   return list;
 }
@@ -415,6 +434,7 @@ function noticeText(notice) {
   if (notice.kind === 'stale') return s.stale(notice.minutes);
   if (notice.kind === 'challenge') return s.challenge;
   if (notice.kind === 'sign-in') return notice.text || s.signIn;
+  if (notice.kind === 'refused') return s.refused;
   if (notice.kind === 'terms') return s.terms;
   if (notice.kind === 'presence') return s.presence;
   return notice.text;
@@ -439,26 +459,9 @@ ipcMain.on('site-presence', (event, on) => {
   pushState();
 });
 
-ipcMain.on('site-sign-in', (event, text) => {
+ipcMain.on('site-sign-in', (event, text, refused) => {
   const site = siteOf(event.sender);
-  if (!site) return;
-  const value = typeof text === 'string' && text ? text.slice(0, 300) : null;
-  if ((siteSignIn[site] || null) === value) return;
-  if (!value !== !siteSignIn[site]) log.info('page', value ? 'the site wants a sign-in to show targets' : 'signed in on the site', { site });
-  if (value) siteSignIn[site] = value;
-  else {
-    delete siteSignIn[site];
-    // Signed in: a sign-in window still open has nothing more to show. Seen
-    // 2026-11-26 after Google + Diia.Antibot: the map page reloaded itself
-    // signed in, and Diia's window stayed on its last page (the site loses
-    // its handle on that window when it reloads).
-    const open = signInWindows[site];
-    if (open && !open.isDestroyed()) {
-      replacedSignIn.add(open);
-      open.close();
-    }
-  }
-  pushState();
+  if (site) siteSignIn.report(site, text, refused);
 });
 
 ipcMain.on('site-challenge', (event, on) => {
@@ -491,7 +494,28 @@ function handleSiteNotices() {
   // On the top layer clicks pass through: interact to reach the check or the terms.
   if (shownNow.some((n) => ['challenge', 'terms', 'presence'].includes(n.kind) && n.site !== settings.base)) setClickThrough(false);
   if (shownNow.some((n) => n.kind === 'stale')) reloadPages('site data stopped');
-  for (const n of shownNow) if (n.kind === 'sign-in') startSignIn(n.site);
+  for (const n of shownNow) {
+    if (n.kind === 'sign-in') startSignIn(n.site);
+    if (n.kind === 'refused') recheckRefused(n.site);
+  }
+}
+
+// The chip's click while the site refuses targets to a signed-in session:
+// its page is loaded again, once, to see whether the site still refuses (the
+// page itself stops asking after the refusal). The user's click only, and
+// not more often than REFUSED_RECHECK_MS; never the site's sign-in button,
+// which here only makes the page reload itself.
+const REFUSED_RECHECK_MS = 30_000;
+const refusedRecheckAt = {};
+
+function recheckRefused(site) {
+  const contents = pages[site]?.webContents;
+  if (!contents || contents.isDestroyed() || Date.now() - (refusedRecheckAt[site] || 0) < REFUSED_RECHECK_MS) return;
+  refusedRecheckAt[site] = Date.now();
+  log.info('page', 'loading the page again to see whether the site still refuses targets', { site });
+  if (site === settings.base) keepViewAcrossReload();
+  ourReloadAt[site] = Date.now();
+  reloadSite(site, contents);
 }
 
 // The site's sign-in window (ukrainealarm: Diia's QR page, or an account
@@ -1055,6 +1079,79 @@ ipcMain.handle('ui:demo', (_event, on) => {
   return why;
 });
 
+// Settings → System "Cache of the maps": the HTTP cache of the two site
+// sessions (the sites' scripts, styles, pictures, map tiles). Only that:
+// cookies and the sites' storage stay, so sign-ins, the Cloudflare clearance
+// and accepted terms are not touched. The maps are loaded again afterwards,
+// else the pages keep what they already have in memory.
+function siteSessions() {
+  return [...new Set(SITE_IDS.map((id) => pages[id]?.webContents).filter((contents) => contents && !contents.isDestroyed()).map((contents) => contents.session))];
+}
+
+async function cacheBytes() {
+  const sizes = await Promise.all(siteSessions().map((ses) => ses.getCacheSize().catch(() => 0)));
+  return sizes.reduce((sum, size) => sum + size, 0);
+}
+
+let clearingCache = false;
+
+ipcMain.handle('ui:cache-size', () => cacheBytes());
+
+// → { before, after } in bytes, or null when a clearing is already running.
+ipcMain.handle('ui:cache-clear', async () => {
+  if (clearingCache) return null;
+  clearingCache = true;
+  try {
+    const before = await cacheBytes();
+    await Promise.all(siteSessions().map((ses) => ses.clearCache()));
+    const after = await cacheBytes();
+    log.info('maps', 'cache cleared', { mbBefore: Math.round(before / 1e6), mbAfter: Math.round(after / 1e6) });
+    reloadPages('cache cleared');
+    return { before, after };
+  } catch (error) {
+    log.warn('maps', 'could not clear the cache', String(error?.message || error));
+    throw error;
+  } finally {
+    clearingCache = false;
+  }
+});
+
+// Settings → System "Sign out of <site>": removes every cookie of that
+// site's session (its own and the ones its sign-in left there: the account
+// provider's, Diia's) and loads its page again, signed out. Only for a site
+// with a sign-in, and only on the user's own click there: Nebohliad never
+// does this by itself, whatever the site answers.
+// → { removed } or null (no such site, or one is already running).
+let signingOut = false;
+
+ipcMain.handle('ui:site-sign-out', async (_event, siteId) => {
+  const contents = typeof siteId === 'string' && Object.hasOwn(SITES, siteId) && SITES[siteId].accountSignIn ? pages[siteId]?.webContents : null;
+  if (!contents || contents.isDestroyed() || signingOut) return null;
+  signingOut = true;
+  try {
+    const open = signInWindows[siteId];
+    if (open && !open.isDestroyed()) {
+      // No reload for the window's sake: the page is loaded below anyway.
+      replacedSignIn.add(open);
+      open.close();
+    }
+    const removed = await removeCookies(contents.session);
+    log.info('page', 'signed out of the site by the user: its cookies removed', { site: siteId, cookies: removed });
+    if (!contents.isDestroyed()) {
+      siteHealth?.reset(siteId);
+      if (siteId === settings.base) keepViewAcrossReload();
+      ourReloadAt[siteId] = Date.now();
+      reloadSite(siteId, contents);
+    }
+    return { removed };
+  } catch (error) {
+    log.warn('page', 'could not sign out of the site', { site: siteId, error: String(error?.message || error) });
+    throw error;
+  } finally {
+    signingOut = false;
+  }
+});
+
 ipcMain.on('ui:toolbar-action', (_event, { name, data }) => {
   const actions = {
     search: () => search.toggle(),
@@ -1609,7 +1706,7 @@ if (!app.requestSingleInstanceLock()) {
         // (offline it would leave an empty page; mid sign-in it would drop
         // the request; a presence check is the user's to answer, and a
         // reload must not come under their hands or instead of them).
-        paused: (site) => Boolean(siteNotices[site]) || Boolean(siteSignIn[site]) || sitePresence.has(site) || Boolean(connectivity?.offline()),
+        paused: (site) => Boolean(siteNotices[site]) || siteSignIn.wanted(site) || sitePresence.has(site) || Boolean(connectivity?.offline()),
       },
     );
     // After a long outage the pages keep old data until reloaded: reload

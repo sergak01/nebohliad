@@ -38,6 +38,7 @@ function render() {
     if (notices.some((n) => n.kind === 'challenge')) hint.push(t('notice.challenge.click'));
     if (notices.some((n) => n.kind === 'stale')) hint.push(t('notice.stale.click'));
     if (notices.some((n) => n.kind === 'sign-in')) hint.push(t('notice.sign-in.click'));
+    if (notices.some((n) => n.kind === 'refused')) hint.push(t('notice.refused.click'));
     if (notices.some((n) => n.kind === 'terms')) hint.push(t('notice.terms.click'));
     if (notices.some((n) => n.kind === 'presence')) hint.push(t('notice.presence.click'));
     // Not a click target: said in the tooltip only.

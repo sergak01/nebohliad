@@ -271,20 +271,47 @@ if (rules?.presence) watchPresence(rules.presence);
 // Map-only mode hides its button and status, so the status goes to main
 // (toolbar chip, stream strip); null once signed in or when the site has no
 // sign-in. Only the site's own markup is read.
+//
+// "Refused" (seen 2026-12-04): the site's server renders the page signed in
+// (data-authorized="true", data-expires-at days ahead) and seconds later
+// refuses that session its targets; the site's script then marks the section
+// not authorized and asks to sign in again, which its server answers with
+// "already signed in" and a reload. Told apart by what the page itself says:
+// it turns "not authorized" within REFUSED_WITHIN_MS of its load while the
+// session it was rendered with has not run out (a page rendered signed out
+// has an empty expires-at; checked 2026-12-04). A session that ends, a page
+// rendered signed out and a sign-out later in the page's life are a plain
+// sign-in.
+const REFUSED_WITHIN_MS = 60_000;
+const SESSION_LEFT_MS = 60_000;
+
 function watchSignIn(rule) {
   let last;
+  let wanted = false; // The section asked for a sign-in at the last look.
+  let refused = false;
   const read = () => {
     const el = document.querySelector(rule.selector);
-    if (!el || el.dataset.enabled !== 'true' || el.dataset.authorized === 'true') return null;
+    if (!el || el.dataset.enabled !== 'true' || el.dataset.authorized === 'true') {
+      wanted = false;
+      refused = false;
+      return null;
+    }
+    // Judged once, when the sign-in is first asked for.
+    if (!wanted) {
+      wanted = true;
+      const sessionLeftMs = Number(el.dataset.expiresAt) * 1000 - Date.now();
+      refused = performance.now() < REFUSED_WITHIN_MS && sessionLeftMs > SESSION_LEFT_MS;
+    }
     // textContent: the desktop / mobile copies are display:none by turns.
     const status = [...document.querySelectorAll(rule.text)].map((s) => s.textContent.replace(/\s+/g, ' ').trim()).find(Boolean);
     return status || 'sign-in';
   };
   const check = () => {
     const text = read();
-    if (text === last) return;
-    last = text;
-    ipcRenderer.send('site-sign-in', text);
+    const key = `${refused && text ? 'refused' : ''}|${text}`;
+    if (key === last) return;
+    last = key;
+    ipcRenderer.send('site-sign-in', text, Boolean(refused && text));
   };
   const start = () => {
     check();
